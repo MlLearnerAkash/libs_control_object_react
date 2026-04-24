@@ -279,7 +279,7 @@ def resume_model(config, model, load_project_folder=None):
     print("Loading model from ", load_project_folder)
     latest_path = os.path.join(load_project_folder, "latest.pth")
     latest_checkpoint = torch.load(
-        latest_path, map_location=f"cuda:0" if torch.cuda.is_available() else "cpu"
+        latest_path, map_location=f"cuda:0" if torch.cuda.is_available() else "cpu", weights_only= False
     )  # TODO: fails when visible = [1]
     load_model(model, config["model_type"], latest_checkpoint)
     current_epoch = 0
@@ -297,7 +297,6 @@ def resume_trainer(latest_checkpoint, optimizer, scheduler):
 
 
 def main(config):
-
     kwargs = {
         "predict_dists": config.get("predict_dists", True),
         "precomputed_filename": config.get("precomputed_filename", None),

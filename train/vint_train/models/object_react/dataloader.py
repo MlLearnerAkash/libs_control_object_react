@@ -110,6 +110,57 @@ class TopoPaths:
             img_enc = np.concatenate([img_enc, grad[None]], axis=0)
         return img_enc, plWtColorImg
 
+    def build_differentiable_goal(
+        self,
+        lang_pred_list: list,
+        gnm_masks: "torch.Tensor",
+        K_list: list,
+        device: "torch.device",
+    ) -> "torch.Tensor":
+        """
+        Build a differentiable goal encoding for the GNM from LangGeoNetV2
+        raw logits.  Mirrors the implementation in
+        ``train/vint_train/models/object_react/dataloader.py``; required by
+        the ``lang_e3d`` goal source in ``eval/libs/experiments/task_setup.py``.
+        """
+        import torch
+        dims = self.rank_enc.shape[1]
+        near_enc = torch.tensor(
+            self.rank_enc[0], dtype=torch.float32, device=device
+        )
+        far_enc = torch.tensor(
+            self.rank_enc[-1], dtype=torch.float32, device=device
+        )
+
+        results = []
+        for b, (logits, K) in enumerate(zip(lang_pred_list, K_list)):
+            masks_b = gnm_masks[b, :K].to(device)
+            Hh, Wh = masks_b.shape[1], masks_b.shape[2]
+
+            if K == 0:
+                img_enc = torch.zeros(dims, Hh, Wh, device=device)
+                viz = torch.zeros(3, Hh, Wh, device=device)
+                results.append(torch.cat([viz, img_enc], dim=0))
+                continue
+
+            lo = logits.min()
+            costs = (logits - lo) / (logits.max() - lo + 1e-8)
+            weights_near = (1.0 - costs).unsqueeze(1)
+            weights_far = costs.unsqueeze(1)
+            obj_enc = weights_near * near_enc + weights_far * far_enc
+
+            img_enc = torch.einsum("kd,khw->dhw", obj_enc, masks_b)
+
+            costs_d = costs.detach()
+            r_ch = (masks_b * costs_d[:, None, None]).sum(0).clamp(0, 1)
+            g_ch = (masks_b * (1.0 - costs_d)[:, None, None]).sum(0).clamp(0, 1)
+            b_ch = torch.zeros_like(r_ch)
+            viz = torch.stack([r_ch, g_ch, b_ch], dim=0).detach()
+
+            results.append(torch.cat([viz, img_enc], dim=0))
+
+        return torch.stack(results, dim=0)
+
 
 def normalize_pls(pls, scale_factor=100, outlier_value=99, new_max_val=None):
 
